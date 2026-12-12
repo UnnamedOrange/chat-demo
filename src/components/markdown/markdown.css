@@ -427,6 +427,28 @@
   font-size: 14px;
 }
 
+/* HTML 预览去掉代码块外框：标题栏回到内容上方，页面直接铺在消息流里。 */
+.md-code-block-frameless {
+  background: transparent;
+  border-radius: 0;
+}
+
+.md-code-block-frameless > .md-code-block-banner {
+  border-radius: 0;
+}
+
+.md-code-block-frameless > .md-html-preview {
+  padding: 0;
+}
+
+.md-code-block-frameless > .md-html-preview > .md-html-frame {
+  border-radius: 0;
+}
+
+.md-code-block-frameless > .md-html-preview > .md-html-status {
+  padding: 16px;
+}
+
 .md-preview-surface {
   position: relative;
 }

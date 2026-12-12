@@ -15,13 +15,11 @@ import { buildHtmlStreamDocument } from '../../services/markdown/htmlStream.js'
 import { PreviewExpandButton } from './PreviewExpandButton.js'
 import { PreviewRefreshButton } from './PreviewRefreshButton.js'
 
-const MIN_HEIGHT = 160
 const MAX_HEIGHT = 560
 const INITIAL_HEIGHT = 360
 
-/** 高度消息来自预览 iframe，先按可视范围收敛再取整，避免亚像素抖动。 */
-const clampHeight = (height: number) =>
-  Math.round(Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, height)))
+/** 高度消息来自预览 iframe，只限制最大值并取整；短内容按实际高度显示。 */
+const clampHeight = (height: number) => Math.round(Math.min(MAX_HEIGHT, height))
 
 /**
  * HTML 预览：流式阶段加载一次外壳 iframe，后续快照用 postMessage 增量合并；
@@ -56,6 +54,8 @@ export const HtmlPreview = memo(function HtmlPreview({
   const [shellReady, setShellReady] = useState(false)
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const loadedDocRef = useRef<string | null>(null)
+  /** 当前文档是否已经拿到第一次有效测量；之后只接受变高，避免自适应内容随视口反复收缩。 */
+  const measuredRef = useRef(false)
   /** 外壳文档只按首次挂载时的主题构造，之后主题变化通过快照更新。 */
   const [initialDark] = useState(dark)
   const streamDocument = useMemo(() => buildHtmlStreamDocument(initialDark), [initialDark])
@@ -93,6 +93,9 @@ export const HtmlPreview = memo(function HtmlPreview({
     loadedDocRef.current = null
     setShellReady(false)
   }, [frameKey])
+  useLayoutEffect(() => {
+    measuredRef.current = false
+  }, [frameKey, srcDoc])
   useEffect(() => {
     if (srcDoc) {
       setHeight(INITIAL_HEIGHT)
@@ -141,13 +144,24 @@ export const HtmlPreview = memo(function HtmlPreview({
       if (typeof nextHeight !== 'number' || !Number.isFinite(nextHeight)) {
         return
       }
-      setHeight(clampHeight(nextHeight))
+      const next = clampHeight(nextHeight)
+      // 外壳挂载时 body 还是空的，先等第一个有内容的快照；完整文档则以首次测量为准。
+      if (!measuredRef.current) {
+        if (shellVisible && next === 0) {
+          return
+        }
+        measuredRef.current = true
+        setHeight(next)
+        return
+      }
+      // 自适应页面会把 iframe 视口算进自身高度，收缩会再次触发收缩；首次测量后只接受变高。
+      setHeight((current) => (next > current ? next : current))
     }
     window.addEventListener('message', handleMessage)
     return () => {
       window.removeEventListener('message', handleMessage)
     }
-  }, [expanded, onToggleExpand, srcDoc])
+  }, [expanded, onToggleExpand, shellVisible, srcDoc])
 
   // 外壳就绪或内容变化后推送最新快照；外壳还没挂好时由就绪消息触发这次推送。
   useEffect(() => {

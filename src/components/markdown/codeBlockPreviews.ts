@@ -15,6 +15,8 @@ export interface CodeBlockPreview {
   refreshable?: boolean
   /** 预览支持逐块信任时，在标题栏显示信任入口。 */
   trustable?: boolean
+  /** 预览时去掉代码块外框，让内容直接承在消息流里。 */
+  frameless?: boolean
   component: ComponentType<{
     code: string
     loading: boolean
@@ -56,5 +58,6 @@ export const CODE_BLOCK_PREVIEWS: Record<string, CodeBlockPreview> = {
     component: HtmlPreview,
     refreshable: true,
     trustable: true,
+    frameless: true,
   },
 }

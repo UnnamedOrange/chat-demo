@@ -186,6 +186,8 @@ export const CodeBlock = memo(function CodeBlock({
   }, [code, lang, loaded])
   const canExpand = Boolean(preview && showPreview && previewReady)
   const canRefresh = Boolean(canExpand && preview?.refreshable)
+  // 预览态去掉代码块外框，切回代码页签时恢复原来的卡片。
+  const frameless = showPreview && preview?.frameless === true
   /** 未信任时先确认风险；已信任时直接撤销并回到隔离沙箱。 */
   const toggleTrust = () => {
     if (trustHash === null || !trust) {
@@ -211,7 +213,7 @@ export const CodeBlock = memo(function CodeBlock({
   }, [canExpand, collapse, expanded])
   const Preview = preview?.component
   return (
-    <div className="md-code-block">
+    <div className={clsx('md-code-block', frameless && 'md-code-block-frameless')}>
       <div className="md-code-block-banner">
         <CodeInfoRow
           code={code}
