@@ -21,6 +21,8 @@ export interface CodeBlockPreview {
     closed?: boolean
     expanded: boolean
     trusted?: boolean
+    /** 闭合后信任哈希仍在计算；HTML 预览据此保留流式画面。 */
+    trustPending?: boolean
     onToggleExpand: () => void
     onReadyChange: (ready: boolean) => void
     onRefreshReady?: (refresh: (() => void) | null) => void

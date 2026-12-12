@@ -11,6 +11,15 @@ export type ChangelogRelease = {
 
 export const CHANGELOG: readonly ChangelogRelease[] = [
   {
+    date: '2026-12-13',
+    changes: [
+      {
+        zh: '**HTML 预览边生成边显示**：代码还没写完就能看到页面逐步成形。',
+        en: '**HTML previews update while generating**: Watch the page take shape before the code is finished.',
+      },
+    ],
+  },
+  {
     date: '2026-12-12',
     changes: [
       {

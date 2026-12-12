@@ -1,6 +1,15 @@
 /** 宿主页面据此识别预览 iframe 发来的高度消息。 */
 export const HTML_PREVIEW_MESSAGE_SOURCE = 'chat-demo-html-preview'
 
+/** 宿主页面把新的 HTML 快照推给流式预览时使用的消息类型。 */
+export const HTML_PREVIEW_STREAM_TYPE = 'stream'
+
+/** 流式预览的外壳文档挂好监听后回传此类型，宿主页面再开始推送快照。 */
+export const HTML_PREVIEW_READY_TYPE = 'ready'
+
+/** 流式预览合并完一个快照后派发的事件，运行时脚本据此重新测量高度。 */
+export const HTML_PREVIEW_UPDATE_EVENT = 'html-preview:update'
+
 /** 未信任的预览：只允许执行脚本，与宿主页面保持不同源，外部资源因此无法复用浏览器缓存。 */
 export const HTML_PREVIEW_SANDBOX = 'allow-scripts'
 
@@ -12,11 +21,11 @@ export const HTML_PREVIEW_ALLOW =
   "camera 'none'; microphone 'none'; geolocation 'none'; clipboard-write 'none'; fullscreen 'none'"
 
 /** 预览文档的 CSP：允许内联与 HTTPS 外部资源，供 CDN 上的 3D 库和素材使用；表单、嵌套框架与插件仍然禁止。 */
-const CSP =
+export const HTML_PREVIEW_CSP =
   "default-src 'none'; script-src 'unsafe-inline' https:; style-src 'unsafe-inline' https:; img-src data: blob: https:; font-src data: https:; media-src data: blob: https:; connect-src https:; form-action 'none'; base-uri 'none'; frame-src 'none'; object-src 'none'; worker-src blob: https:"
 
 /** 基础样式全部包在 :where() 里保持零优先级，用户样式总能覆盖。 */
-const baseStyle = (dark: boolean) => `:where(html) {
+export const htmlPreviewBaseStyle = (dark: boolean) => `:where(html) {
   color-scheme: ${dark ? 'dark' : 'light'};
 }
 
@@ -43,7 +52,7 @@ const baseStyle = (dark: boolean) => `:where(html) {
 `
 
 /** 预览脚本：上报内容高度、转发 Esc；页面自己处理不了的链接和表单才兜底阻止 iframe 导航走。 */
-const previewScript = `(() => {
+export const HTML_PREVIEW_RUNTIME_SCRIPT = `(() => {
   const source = ${JSON.stringify(HTML_PREVIEW_MESSAGE_SOURCE)}
   let lastHeight = -1
   let frame = 0
@@ -67,8 +76,18 @@ const previewScript = `(() => {
   }
 
   const observer = new ResizeObserver(schedule)
-  observer.observe(document.body)
+  // 流式外壳把脚本放在 head，执行到这里时还没有 body，等文档解析完再观察。
+  const start = () => {
+    observer.observe(document.body)
+    schedule()
+  }
+  if (document.body) {
+    start()
+  } else {
+    addEventListener('DOMContentLoaded', start, { once: true })
+  }
   addEventListener('load', schedule)
+  addEventListener(${JSON.stringify(HTML_PREVIEW_UPDATE_EVENT)}, schedule)
   addEventListener(
     'keydown',
     (event) => {
@@ -104,12 +123,11 @@ const previewScript = `(() => {
       event.preventDefault()
     }
   })
-  schedule()
 })()
 `
 
-/** 解析 HTML 源码并注入 CSP、基础样式与预览脚本，无法预览时返回 null。 */
-export const renderHtml = (code: string, dark: boolean): string | null => {
+/** 解析 HTML 源码并移除会干扰预览的节点；空内容或没有 body 时返回 null。 */
+const parsePreviewHtml = (code: string): Document | null => {
   if (!code.trim()) {
     return null
   }
@@ -126,20 +144,46 @@ export const renderHtml = (code: string, dark: boolean): string | null => {
       element.remove()
     }
 
-    // 两个节点按顺序插到 head 最前面：CSP 第一，基础样式第二，用户 head 内容随后。
-    const csp = doc.createElement('meta')
-    csp.setAttribute('http-equiv', 'Content-Security-Policy')
-    csp.setAttribute('content', CSP)
-    const style = doc.createElement('style')
-    style.textContent = baseStyle(dark)
-    doc.head.prepend(csp, style)
-
-    const script = doc.createElement('script')
-    script.textContent = previewScript
-    doc.body.append(script)
-
-    return `<!doctype html>${doc.documentElement.outerHTML}`
+    return doc
   } catch {
     return null
   }
+}
+
+/** 解析 HTML 源码并注入 CSP、基础样式与预览脚本，无法预览时返回 null。 */
+export const renderHtml = (code: string, dark: boolean): string | null => {
+  const doc = parsePreviewHtml(code)
+  if (!doc || !doc.body) {
+    return null
+  }
+
+  // 两个节点按顺序插到 head 最前面：CSP 第一，基础样式第二，用户 head 内容随后。
+  const csp = doc.createElement('meta')
+  csp.setAttribute('http-equiv', 'Content-Security-Policy')
+  csp.setAttribute('content', HTML_PREVIEW_CSP)
+  const style = doc.createElement('style')
+  style.textContent = htmlPreviewBaseStyle(dark)
+  doc.head.prepend(csp, style)
+
+  const script = doc.createElement('script')
+  script.textContent = HTML_PREVIEW_RUNTIME_SCRIPT
+  doc.body.append(script)
+
+  return `<!doctype html>${doc.documentElement.outerHTML}`
+}
+
+/** 流式预览快照：head 与 body 分开传递，外壳文档合并时不会改动自己的 CSP、样式与脚本。 */
+export interface HtmlPreviewSnapshot {
+  head: string
+  body: string
+  dark: boolean
+}
+
+/** 解析当前 HTML 并生成分段快照；未闭合的标签由浏览器按快照自动闭合。 */
+export const renderHtmlStream = (code: string, dark: boolean): HtmlPreviewSnapshot | null => {
+  const doc = parsePreviewHtml(code)
+  if (!doc || !doc.body) {
+    return null
+  }
+  return { head: doc.head.innerHTML, body: doc.body.innerHTML, dark }
 }

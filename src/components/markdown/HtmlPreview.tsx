@@ -4,10 +4,14 @@ import { useTheme } from '../../app/theme.js'
 import {
   HTML_PREVIEW_ALLOW,
   HTML_PREVIEW_MESSAGE_SOURCE,
+  HTML_PREVIEW_READY_TYPE,
   HTML_PREVIEW_SANDBOX,
+  HTML_PREVIEW_STREAM_TYPE,
   HTML_PREVIEW_TRUSTED_SANDBOX,
   renderHtml,
+  renderHtmlStream,
 } from '../../services/markdown/html.js'
+import { buildHtmlStreamDocument } from '../../services/markdown/htmlStream.js'
 import { PreviewExpandButton } from './PreviewExpandButton.js'
 import { PreviewRefreshButton } from './PreviewRefreshButton.js'
 
@@ -19,13 +23,17 @@ const INITIAL_HEIGHT = 360
 const clampHeight = (height: number) =>
   Math.round(Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, height)))
 
-/** HTML 预览：围栏闭合后自动渲染，未闭合时保持等待，不执行半截代码。 */
+/**
+ * HTML 预览：流式阶段加载一次外壳 iframe，后续快照用 postMessage 增量合并；
+ * 围栏闭合后再按完整文档重新渲染，脚本与信任状态都只在这时生效。
+ */
 export const HtmlPreview = memo(function HtmlPreview({
   code,
   loading,
   closed = false,
   expanded,
   trusted = false,
+  trustPending = false,
   onToggleExpand,
   onReadyChange,
   onRefreshReady,
@@ -35,6 +43,8 @@ export const HtmlPreview = memo(function HtmlPreview({
   closed?: boolean
   expanded: boolean
   trusted?: boolean
+  /** 闭合后仍在计算信任哈希；期间保留流式画面，避免已信任的块先按不透明沙箱加载一遍。 */
+  trustPending?: boolean
   onToggleExpand: () => void
   onReadyChange: (ready: boolean) => void
   onRefreshReady?: (refresh: (() => void) | null) => void
@@ -43,8 +53,27 @@ export const HtmlPreview = memo(function HtmlPreview({
   const dark = useTheme() === 'dark'
   const [height, setHeight] = useState(INITIAL_HEIGHT)
   const [reloadToken, setReloadToken] = useState(0)
+  const [shellReady, setShellReady] = useState(false)
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const loadedDocRef = useRef<string | null>(null)
+  /** 外壳文档只按首次挂载时的主题构造，之后主题变化通过快照更新。 */
+  const [initialDark] = useState(dark)
+  const streamDocument = useMemo(() => buildHtmlStreamDocument(initialDark), [initialDark])
+  /** 流式阶段是否真的显示过外壳，决定闭合后等哈希时还要不要沿用这张画面。 */
+  const shownStreamRef = useRef(false)
+  const hasContent = code.trim() !== ''
+  // 闭合后在信任哈希算完前继续沿用流式画面，避免预览闪回占位文案再重载。
+  const shellVisible = hasContent && (!closed || (trustPending && shownStreamRef.current))
+  const snapshot = useMemo(
+    () => (shellVisible ? renderHtmlStream(code, dark) : null),
+    [shellVisible, code, dark]
+  )
+  const finalDocument = useMemo(
+    () => (closed && !trustPending ? renderHtml(code, dark) : null),
+    [closed, trustPending, code, dark]
+  )
+  const srcDoc = shellVisible ? streamDocument : finalDocument
+  const frameKey = `${shellVisible ? 'stream' : 'final'}-${trusted ? 'trusted' : 'plain'}-${reloadToken}`
   /** 重新加载预览：先清掉加载标记，避免重挂后的首次加载被误判为页面自行导航而再次重挂。 */
   const refresh = useCallback(() => {
     loadedDocRef.current = null
@@ -54,13 +83,21 @@ export const HtmlPreview = memo(function HtmlPreview({
     onRefreshReady?.(refresh)
     return () => onRefreshReady?.(null)
   }, [onRefreshReady, refresh])
-  // 切换 sandbox 必须重挂 iframe；先清掉加载标记，避免新文档首次加载被误判为页面自行导航。
+  useEffect(() => {
+    if (!closed && hasContent) {
+      shownStreamRef.current = true
+    }
+  }, [closed, hasContent])
+  // 切换沙箱、模式或手动刷新都会重挂 iframe，重置高度并等待新文档重新就绪。
   useLayoutEffect(() => {
     loadedDocRef.current = null
-    setHeight(INITIAL_HEIGHT)
-  }, [trusted])
-  // 只有闭合的代码块才解析和挂载 iframe；流式阶段的新片段不会触发执行。
-  const srcDoc = useMemo(() => (closed ? renderHtml(code, dark) : null), [closed, code, dark])
+    setShellReady(false)
+  }, [frameKey])
+  useEffect(() => {
+    if (srcDoc) {
+      setHeight(INITIAL_HEIGHT)
+    }
+  }, [frameKey, srcDoc])
   const handleLoad = () => {
     if (loadedDocRef.current === srcDoc) {
       // 链接或脚本把 iframe 导航走时，重挂原始文档。
@@ -71,7 +108,8 @@ export const HtmlPreview = memo(function HtmlPreview({
     loadedDocRef.current = srcDoc
   }
 
-  useEffect(() => {
+  // 用 layoutEffect 在 iframe 开始解析前挂好监听，避免外壳的 ready 消息先到而丢失。
+  useLayoutEffect(() => {
     if (!srcDoc) {
       return
     }
@@ -93,6 +131,10 @@ export const HtmlPreview = memo(function HtmlPreview({
         }
         return
       }
+      if (type === HTML_PREVIEW_READY_TYPE) {
+        setShellReady(true)
+        return
+      }
       if (type !== 'resize') {
         return
       }
@@ -107,26 +149,28 @@ export const HtmlPreview = memo(function HtmlPreview({
     }
   }, [expanded, onToggleExpand, srcDoc])
 
-  // 文档重新生成或主题切换后回到初始高度，等待新文档上报实际内容高度。
+  // 外壳就绪或内容变化后推送最新快照；外壳还没挂好时由就绪消息触发这次推送。
   useEffect(() => {
-    if (srcDoc) {
-      setHeight(INITIAL_HEIGHT)
+    if (!shellVisible || !shellReady || !snapshot) {
+      return
     }
-  }, [reloadToken, srcDoc])
+    iframeRef.current?.contentWindow?.postMessage(
+      {
+        source: HTML_PREVIEW_MESSAGE_SOURCE,
+        type: HTML_PREVIEW_STREAM_TYPE,
+        snapshot,
+      },
+      '*'
+    )
+  }, [shellReady, shellVisible, snapshot])
 
-  useEffect(() => {
-    if (!srcDoc) {
-      loadedDocRef.current = null
-    }
-  }, [srcDoc])
-
-  // 标题栏只在 iframe 真正渲染出来时提供展开入口。
-  const ready = Boolean(code.trim() && closed && srcDoc)
+  // 标题栏只在 iframe 真正可交互时提供展开与信任入口；流式外壳就绪后即可展开。
+  const ready = Boolean(hasContent && srcDoc && (!shellVisible || shellReady))
   useEffect(() => {
     onReadyChange(ready)
   }, [ready, onReadyChange])
 
-  if (!code.trim()) {
+  if (!hasContent) {
     return (
       <div className="md-html-preview">
         <div className="md-html-status" role="status">
@@ -136,11 +180,12 @@ export const HtmlPreview = memo(function HtmlPreview({
     )
   }
 
-  if (!closed) {
+  // 空 body（如 frameset）无法安全合并快照，按预览失败处理。
+  if (shellVisible && !snapshot) {
     return (
       <div className="md-html-preview">
         <div className="md-html-status" role="status">
-          {loading ? t('htmlLoading') : t('htmlUnclosed')}
+          {t('htmlRenderFail')}
         </div>
       </div>
     )
@@ -150,7 +195,7 @@ export const HtmlPreview = memo(function HtmlPreview({
     return (
       <div className="md-html-preview">
         <div className="md-html-status" role="status">
-          {t('htmlRenderFail')}
+          {trustPending ? t('htmlTrustChecking') : t('htmlRenderFail')}
         </div>
       </div>
     )
@@ -163,10 +208,11 @@ export const HtmlPreview = memo(function HtmlPreview({
         <PreviewExpandButton expanded={expanded} onToggle={onToggleExpand} />
       </div>
       <iframe
-        key={`${trusted ? 'trusted' : 'untrusted'}-${reloadToken}`}
+        key={frameKey}
         ref={iframeRef}
         className="md-html-frame"
-        sandbox={trusted ? HTML_PREVIEW_TRUSTED_SANDBOX : HTML_PREVIEW_SANDBOX}
+        // 流式阶段只有未完成的代码，始终使用不含 allow-same-origin 的不透明沙箱。
+        sandbox={!shellVisible && trusted ? HTML_PREVIEW_TRUSTED_SANDBOX : HTML_PREVIEW_SANDBOX}
         allow={HTML_PREVIEW_ALLOW}
         referrerPolicy="no-referrer"
         title={t('htmlFrameTitle')}

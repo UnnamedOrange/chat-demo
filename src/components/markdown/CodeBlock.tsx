@@ -144,7 +144,6 @@ export const CodeBlock = memo(function CodeBlock({
     !disablePreview && Object.hasOwn(CODE_BLOCK_PREVIEWS, previewLang)
       ? CODE_BLOCK_PREVIEWS[previewLang]
       : undefined
-  const t = useTranslate()
   const trust = useHtmlPreviewTrust()
   const [showPreview, setShowPreview] = useState(true)
   const [trustOpen, setTrustOpen] = useState(false)
@@ -185,7 +184,7 @@ export const CodeBlock = memo(function CodeBlock({
     const name = lang !== null && loaded ? lang : 'plaintext'
     return Prism.highlight(code, Prism.languages[name], name)
   }, [code, lang, loaded])
-  const canExpand = Boolean(preview && showPreview && previewReady && !waitingForTrust)
+  const canExpand = Boolean(preview && showPreview && previewReady)
   const canRefresh = Boolean(canExpand && preview?.refreshable)
   /** 未信任时先确认风险；已信任时直接撤销并回到隔离沙箱。 */
   const toggleTrust = () => {
@@ -238,24 +237,17 @@ export const CodeBlock = memo(function CodeBlock({
         />
       </div>
       {Preview && showPreview ? (
-        waitingForTrust ? (
-          <div className="md-html-preview">
-            <div className="md-html-status" role="status">
-              {t('htmlTrustChecking')}
-            </div>
-          </div>
-        ) : (
-          <Preview
-            code={code}
-            loading={loading}
-            closed={closed}
-            expanded={expanded}
-            trusted={trusted}
-            onToggleExpand={toggle}
-            onReadyChange={setPreviewReady}
-            onRefreshReady={handleRefreshReady}
-          />
-        )
+        <Preview
+          code={code}
+          loading={loading}
+          closed={closed}
+          expanded={expanded}
+          trusted={trusted}
+          trustPending={waitingForTrust}
+          onToggleExpand={toggle}
+          onReadyChange={setPreviewReady}
+          onRefreshReady={handleRefreshReady}
+        />
       ) : (
         <pre dangerouslySetInnerHTML={{ __html: renderedHtml }}></pre>
       )}

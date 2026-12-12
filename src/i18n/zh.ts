@@ -92,7 +92,6 @@ export const zh = {
   htmlEmpty: 'HTML 为空',
   htmlLoading: 'HTML 生成中...',
   htmlRenderFail: '预览失败',
-  htmlUnclosed: 'HTML 未完成',
   htmlSwitchLabel: 'HTML 预览与代码切换',
   htmlFrameTitle: 'HTML 预览',
   htmlTrustAdd: '信任此 HTML',

@@ -98,7 +98,6 @@ export const en = {
   htmlEmpty: 'This HTML is empty.',
   htmlLoading: 'Generating HTML...',
   htmlRenderFail: 'HTML preview failed.',
-  htmlUnclosed: 'HTML is incomplete.',
   htmlSwitchLabel: 'Toggle between HTML preview and code',
   htmlFrameTitle: 'HTML preview',
   htmlTrustAdd: 'Trust this HTML',

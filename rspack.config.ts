@@ -56,6 +56,8 @@ export const createConfig = ({
     rules: [
       { test: /\.module\.css$/, type: 'css/module', use: [cssLoader] },
       { test: /\.css$/, exclude: /\.module\.css$/, type: 'css', use: [cssLoader] },
+      // 第三方脚本按源码内联进预览文档，见 src/services/markdown/htmlStream.ts
+      { test: /\.js$/, resourceQuery: /raw/, type: 'asset/source' },
       {
         test: /\.(j|t)sx?$/,
         exclude: /[\\/]node_modules[\\/]/,
